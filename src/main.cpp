@@ -10,16 +10,23 @@
 #include <iomanip>
 #include <limits>
 #include <string>
+#include <cstdlib>
 
 using namespace std;
 
-// HELPER: SEED ACCOUNT BASELINE PROFILES IN HASH TABLE
-// Registers each unique accountID using its first observed transaction as its
-// initial average-spend baseline and registered home city.
+// GLOBAL CONSOLE COLORS
+const char* RED = "\033[31m";
+const char* GREEN = "\033[32m";
+const char* YELLOW = "\033[33m";
+const char* BLUE = "\033[34m";
+const char* MAGENTA = "\033[35m";
+const char* CYAN = "\033[36m";
+const char* WHITE = "\033[37m";
+const char* RESET = "\033[0m";
 
-void initializeAccountProfiles(const Transaction* transactions,
-    int count,
-    AccountHashTable& accountTable)
+// HELPER: SEED ACCOUNT BASELINE PROFILES
+
+void initializeAccountProfiles(const Transaction* transactions, int count, AccountHashTable& accountTable)
 {
     for (int i = 0; i < count; i++)
     {
@@ -27,30 +34,19 @@ void initializeAccountProfiles(const Transaction* transactions,
 
         if (!accountTable.contains(txn.accountID))
         {
-            accountTable.insertOrUpdate(
-                txn.accountID,
-                txn.amount,     // Initial baseline spend
-                txn.location,   // Registered home city
-                1,              // Starting baseline count
-                -1              // Updated as transactions are processed
-            );
+            accountTable.insertOrUpdate(txn.accountID, txn.amount, txn.location, 1, -1);
         }
     }
 }
 
-
 // [1] INGEST CSV INTO QUEUE
-// Reads transactions from CSV, enqueues them into the FIFO TransactionQueue,
-// and seeds initial user profiles in AccountHashTable.
 
-bool ingestCSVIntoQueue(TransactionQueue& transactionQueue,
-    AccountHashTable& accountTable,
-    bool& isIngested)
+bool ingestCSVIntoQueue(TransactionQueue& transactionQueue, AccountHashTable& accountTable, bool& isIngested)
 {
     if (isIngested)
     {
-        cout << "\n[INFO] CSV dataset has already been ingested into the pipeline.\n"
-            << "Pending Queue Records: " << transactionQueue.size() << '\n';
+        cout << YELLOW << "\n[INFO] CSV dataset has already been ingested into the pipeline.\n"
+            << "Pending Queue Records: " << transactionQueue.size() << '\n' << RESET;
         return true;
     }
 
@@ -68,7 +64,7 @@ bool ingestCSVIntoQueue(TransactionQueue& transactionQueue,
 
     if (loadedCount <= 0)
     {
-        cout << "\n[ERROR] Could not load 'data/transactions.csv'. Verify file path.\n";
+        cout << RED << "\n[ERROR] Could not load 'data/transactions.csv'. Verify file path.\n" << RESET;
         delete[] transactions;
         return false;
     }
@@ -86,15 +82,14 @@ bool ingestCSVIntoQueue(TransactionQueue& transactionQueue,
     transactions = nullptr;
     isIngested = true;
 
-    cout << "\n[SUCCESS] Ingested " << transactionQueue.size()
+    cout << GREEN << "\n[SUCCESS] Ingested " << transactionQueue.size()
         << " transactions into FIFO Queue and seeded "
-        << accountTable.size() << " account profiles in Hash Table.\n";
+        << accountTable.size() << " account profiles in Hash Table.\n" << RESET;
+
     return true;
 }
 
-
-// SINGLE TRANSACTION SCORING, ROUTING & TRIAGE (PHASE 3.1 & 3.2)
-
+// SINGLE TRANSACTION SCORING, ROUTING & TRIAGE
 
 bool processSingleTransaction(TransactionQueue& transactionQueue,
     AccountHashTable& accountTable,
@@ -109,7 +104,7 @@ bool processSingleTransaction(TransactionQueue& transactionQueue,
     {
         if (verbose)
         {
-            cout << "\n[INFO] No pending transactions in the Queue.\n";
+            cout << YELLOW << "\n[INFO] No pending transactions in the Queue.\n" << RESET;
         }
         return false;
     }
@@ -119,7 +114,7 @@ bool processSingleTransaction(TransactionQueue& transactionQueue,
 
     if (verbose && hasProfile)
     {
-        cout << "\n------------------------------------------------------------\n"
+        cout << WHITE << "\n------------------------------------------------------------\n"
             << "Processing " << txn.transactionID
             << " | Account: " << txn.accountID
             << " | Amount: $" << fixed << setprecision(2) << txn.amount
@@ -128,13 +123,11 @@ bool processSingleTransaction(TransactionQueue& transactionQueue,
             << " | Merchant: " << txn.merchantType << "\n"
             << "Baseline -> Avg Spend: $" << profileBefore.avgSpend
             << " | Home City: " << profileBefore.homeCity
-            << " | Txn Count: " << profileBefore.txnCount << '\n';
+            << " | Txn Count: " << profileBefore.txnCount << '\n' << RESET;
     }
 
-    // Phase 3.1: Evaluate heuristic fraud rules (Rules A, B, C, D)
     FraudRuleEngine::evaluateTransaction(txn, accountTable);
 
-    // Phase 3.2: Triage based on riskScore threshold (>= 50)
     if (txn.riskScore >= 50)
     {
         alertHeap.insert(txn);
@@ -142,9 +135,9 @@ bool processSingleTransaction(TransactionQueue& transactionQueue,
 
         if (verbose)
         {
-            cout << "[ALERT - FLAGGED] Risk Score: " << txn.riskScore
+            cout << RED << "[ALERT - FLAGGED] Risk Score: " << txn.riskScore
                 << " | Reason(s): " << txn.flagReason
-                << " -> Inserted into Alert Max-Heap.\n";
+                << " -> Inserted into Alert Max-Heap.\n" << RESET;
         }
     }
     else
@@ -154,7 +147,6 @@ bool processSingleTransaction(TransactionQueue& transactionQueue,
             txn.flagReason = "CLEARED";
         }
 
-        // Update running average spend in Hash Table for cleared transactions
         if (hasProfile && profileBefore.lastActiveTimestamp != -1)
         {
             accountTable.updateAverageSpend(txn.accountID, txn.amount);
@@ -164,33 +156,29 @@ bool processSingleTransaction(TransactionQueue& transactionQueue,
 
         if (verbose)
         {
-            cout << "[CLEARED] Risk Score: " << txn.riskScore
+            cout << GREEN << "[CLEARED] Risk Score: " << txn.riskScore
                 << " | Notes: " << txn.flagReason
-                << " -> Running average updated.\n";
+                << " -> Running average updated.\n" << RESET;
         }
     }
 
-    // Update account's latest active timestamp
     if (hasProfile && txn.timestamp > profileBefore.lastActiveTimestamp)
     {
         accountTable.updateLastActiveTimestamp(txn.accountID, txn.timestamp);
     }
 
-    // Archive every processed transaction in BST for historical auditing
     transactionBST.insert(txn);
 
     if (verbose)
     {
-        cout << "Archived in BST (Total BST records: " << transactionBST.size() << ").\n";
+        cout << CYAN << "Archived in BST (Total BST records: "
+            << transactionBST.size() << ").\n" << RESET;
     }
 
     return true;
 }
 
 // [2] PROCESS NEXT / ALL TRANSACTIONS
-// Sub-menu allowing step-by-step single transaction evaluation or full batch
-// processing of the entire FIFO Queue.
-
 
 void handleProcessTransactions(TransactionQueue& transactionQueue,
     AccountHashTable& accountTable,
@@ -200,28 +188,30 @@ void handleProcessTransactions(TransactionQueue& transactionQueue,
 {
     if (transactionQueue.isEmpty())
     {
-        cout << "\n[INFO] Transaction Queue is empty. Use [1] to ingest CSV data first.\n";
+        cout << YELLOW << "\n[INFO] Transaction Queue is empty. Use [1] to ingest CSV data first.\n" << RESET;
         return;
     }
 
     int mode = 0;
-    cout << "\n--- Process Transactions ---\n"
+
+    cout << CYAN << "\n--- Process Transactions ---\n"
         << "  1. Process Next Single Transaction\n"
         << "  2. Process ALL Pending Transactions (" << transactionQueue.size() << " remaining)\n"
-        << "Select mode (1-2): ";
+        << RESET;
+
+    cout << BLUE << "Select mode (1-2): " << RESET;
 
     if (!(cin >> mode) || (mode != 1 && mode != 2))
     {
         cin.clear();
         cin.ignore(numeric_limits<streamsize>::max(), '\n');
-        cout << "Invalid selection. Returning to main menu.\n";
+        cout << RED << "Invalid selection. Returning to main menu.\n" << RESET;
         return;
     }
 
     if (mode == 1)
     {
-        processSingleTransaction(transactionQueue, accountTable, auditStack,
-            transactionBST, alertHeap, true);
+        processSingleTransaction(transactionQueue, accountTable, auditStack, transactionBST, alertHeap, true);
     }
     else
     {
@@ -230,27 +220,24 @@ void handleProcessTransactions(TransactionQueue& transactionQueue,
 
         while (!transactionQueue.isEmpty())
         {
-            if (processSingleTransaction(transactionQueue, accountTable, auditStack,
-                transactionBST, alertHeap, false))
+            if (processSingleTransaction(transactionQueue, accountTable, auditStack, transactionBST, alertHeap, false))
             {
                 processedCount++;
             }
         }
 
         int newAlerts = alertHeap.size() - alertsBefore;
-        cout << "\n========== BATCH FRAUD TRIAGE COMPLETE ==========\n"
+
+        cout << GREEN << "\n========== BATCH FRAUD TRIAGE COMPLETE ==========\n"
             << "Transactions Processed : " << processedCount << '\n'
             << "Flagged Fraud Alerts   : " << newAlerts << " (Score >= 50 -> Max-Heap)\n"
             << "Cleared Transactions   : " << (processedCount - newAlerts) << " (Score < 50 -> Avg Updated)\n"
             << "Total BST Records      : " << transactionBST.size() << '\n'
-            << "=================================================\n";
+            << "=================================================\n" << RESET;
     }
 }
 
-
-// [3] RESOLVE HIGHEST-RISK ALERT (POP MAX-HEAP)
-// Extracts the top-priority alert from AlertMaxHeap and logs it on AuditStack.
-
+// [3] RESOLVE HIGHEST-RISK ALERT
 
 void resolveHighestRiskAlert(AlertMaxHeap& alertHeap, AuditStack& auditStack)
 {
@@ -258,93 +245,90 @@ void resolveHighestRiskAlert(AlertMaxHeap& alertHeap, AuditStack& auditStack)
 
     if (!alertHeap.extractMax(txn))
     {
-        cout << "\n[INFO] No active fraud alerts in the Max-Heap.\n";
+        cout << YELLOW << "\n[INFO] No active fraud alerts in the Max-Heap.\n" << RESET;
         return;
     }
 
-    cout << "\n[RESOLVED ALERT] Transaction: " << txn.transactionID
+    cout << GREEN << "\n[RESOLVED ALERT] Transaction: " << txn.transactionID
         << " | Account: " << txn.accountID
         << " | Amount: $" << fixed << setprecision(2) << txn.amount
         << " | Risk Score: " << txn.riskScore
-        << " | Triggered Rules: " << txn.flagReason << '\n';
+        << " | Triggered Rules: " << txn.flagReason << '\n' << RESET;
 
     txn.flagReason = "RESOLVED";
     auditStack.push(txn, "RESOLVED");
 }
 
-
 // [4] SEARCH AMOUNT RANGE (BST)
-// Queries TransactionBST for all processed transactions within [min, max].
-
 
 void searchAmountRangeBST(const TransactionBST& transactionBST)
 {
     if (transactionBST.isEmpty())
     {
-        cout << "\n[INFO] BST is empty. Process transactions first using [2].\n";
+        cout << YELLOW << "\n[INFO] BST is empty. Process transactions first using [2].\n" << RESET;
         return;
     }
 
     double minAmount = 0.0, maxAmount = 0.0;
-    cout << "\nEnter minimum amount ($): ";
+
+    cout << BLUE << "\nEnter minimum amount ($): " << RESET;
+
     if (!(cin >> minAmount))
     {
         cin.clear();
         cin.ignore(numeric_limits<streamsize>::max(), '\n');
-        cout << "Invalid minimum amount.\n";
+        cout << RED << "Invalid minimum amount.\n" << RESET;
         return;
     }
 
-    cout << "Enter maximum amount ($): ";
+    cout << BLUE << "Enter maximum amount ($): " << RESET;
+
     if (!(cin >> maxAmount))
     {
         cin.clear();
         cin.ignore(numeric_limits<streamsize>::max(), '\n');
-        cout << "Invalid maximum amount.\n";
+        cout << RED << "Invalid maximum amount.\n" << RESET;
         return;
     }
 
     transactionBST.rangeQuery(minAmount, maxAmount);
 }
 
-
 // [5] LOOKUP USER PROFILE (HASH TABLE)
-// Performs O(1) lookup in AccountHashTable to inspect a user's baseline.
-
 
 void lookupUserProfile(const AccountHashTable& accountTable)
 {
     if (accountTable.isEmpty())
     {
-        cout << "\n[INFO] Hash Table is empty. Ingest CSV data first using [1].\n";
+        cout << YELLOW << "\n[INFO] Hash Table is empty. Ingest CSV data first using [1].\n" << RESET;
         return;
     }
 
     string accountID;
-    cout << "\nEnter Account ID (e.g., ACC101): ";
+
+    cout << BLUE << "\nEnter Account ID (e.g., ACC101): " << RESET;
     cin >> accountID;
 
     AccountProfile profile;
+
     if (!accountTable.getProfile(accountID, profile))
     {
-        cout << "[NOT FOUND] No profile exists for Account ID '" << accountID << "'.\n";
+        cout << RED << "[NOT FOUND] No profile exists for Account ID '" << accountID << "'.\n" << RESET;
         return;
     }
 
-    cout << "\n========== ACCOUNT PROFILE (HASH TABLE) ==========\n"
-        << "Account ID            : " << profile.accountID << '\n'
+    cout << CYAN << "\n========== ACCOUNT PROFILE (HASH TABLE) ==========\n" << RESET;
+
+    cout << WHITE << "Account ID            : " << profile.accountID << '\n'
         << "Average Spend         : $" << fixed << setprecision(2) << profile.avgSpend << '\n'
         << "Home City             : " << profile.homeCity << '\n'
         << "Cleared Txn Count     : " << profile.txnCount << '\n'
-        << "Last Active Timestamp : " << profile.lastActiveTimestamp << '\n'
-        << "==================================================\n";
+        << "Last Active Timestamp : " << profile.lastActiveTimestamp << '\n' << RESET;
+
+    cout << CYAN << "==================================================\n" << RESET;
 }
 
-
 // [6] UNDO LAST RESOLUTION (STACK)
-// Pops the latest RESOLVED action from AuditStack and restores the alert back
-// into AlertMaxHeap.
-
 
 void undoLastResolution(AlertMaxHeap& alertHeap, AuditStack& auditStack)
 {
@@ -352,24 +336,22 @@ void undoLastResolution(AlertMaxHeap& alertHeap, AuditStack& auditStack)
 
     if (!auditStack.top(latestAction) || latestAction.action != "RESOLVED")
     {
-        cout << "\n[INFO] The latest audit action is not a resolution. Nothing to undo.\n";
+        cout << YELLOW << "\n[INFO] The latest audit action is not a resolution. Nothing to undo.\n" << RESET;
         return;
     }
 
     auditStack.pop(latestAction);
     latestAction.transaction.flagReason = "RESTORED_FROM_UNDO";
+
     alertHeap.insert(latestAction.transaction);
     auditStack.push(latestAction.transaction, "UNDO_RESOLUTION");
 
-    cout << "\n[UNDO SUCCESS] Restored alert " << latestAction.transaction.transactionID
+    cout << GREEN << "\n[UNDO SUCCESS] Restored alert " << latestAction.transaction.transactionID
         << " (Risk Score: " << latestAction.transaction.riskScore
-        << ") back to the Alert Max-Heap.\n";
+        << ") back to the Alert Max-Heap.\n" << RESET;
 }
 
-
-// [7] SYSTEM DATA STRUCTURE INSPECTOR (DIAGNOSTIC VIEW)
-// Allows viewing the internal state of all 5 Phase 2 data structures.
-
+// [7] SYSTEM DATA STRUCTURE INSPECTOR
 
 void inspectDataStructures(const TransactionQueue& transactionQueue,
     const AlertMaxHeap& alertHeap,
@@ -378,19 +360,21 @@ void inspectDataStructures(const TransactionQueue& transactionQueue,
     const AccountHashTable& accountTable)
 {
     int subChoice = 0;
-    cout << "\n--- Inspect Data Structures ---\n"
+
+    cout << CYAN << "\n--- Inspect Data Structures ---\n"
         << "  1. View Pending Transaction Queue (FIFO)\n"
         << "  2. View Active Fraud Alerts (Max-Heap)\n"
         << "  3. View Analyst Audit History (Stack)\n"
         << "  4. View All Processed Transactions Sorted by Amount (BST In-Order)\n"
-        << "  5. View All Account Profiles (Hash Table)\n"
-        << "Select view (1-5): ";
+        << "  5. View All Account Profiles (Hash Table)\n" << RESET;
+
+    cout << BLUE << "Select view (1-5): " << RESET;
 
     if (!(cin >> subChoice))
     {
         cin.clear();
         cin.ignore(numeric_limits<streamsize>::max(), '\n');
-        cout << "Invalid selection.\n";
+        cout << RED << "Invalid selection.\n" << RESET;
         return;
     }
 
@@ -412,13 +396,11 @@ void inspectDataStructures(const TransactionQueue& transactionQueue,
         accountTable.displayTable();
         break;
     default:
-        cout << "Invalid option.\n";
+        cout << RED << "Invalid option.\n" << RESET;
     }
 }
 
-
-// MAIN CONSOLE APPLICATION LOOP (PHASE 3.3)
-
+// MAIN CONSOLE APPLICATION LOOP
 
 int main()
 {
@@ -431,35 +413,31 @@ int main()
     bool isIngested = false;
     int choice = -1;
 
-    cout << "====================================================================\n"
+    cout << CYAN << "====================================================================\n"
         << "        FINGUARD: REAL-TIME FINANCIAL FRAUD DETECTION ENGINE        \n"
-        << "====================================================================\n";
+        << "====================================================================\n" << RESET;
 
     while (choice != 0)
     {
-        cout << "\n==================== FINGUARD MAIN MENU ====================\n"
-            << "  [1] Ingest CSV into Queue"
-            << (isIngested ? " [LOADED]" : " [PENDING]") << '\n'
-            << "  [2] Process Next / All Transactions (Queue: "
-            << transactionQueue.size() << ")\n"
-            << "  [3] Resolve Highest-Risk Alert (Pop Max-Heap | Alerts: "
-            << alertHeap.size() << ")\n"
-            << "  [4] Search Amount Range (BST | Archived: "
-            << transactionBST.size() << ")\n"
-            << "  [5] Lookup User Profile (Hash Table | Accounts: "
-            << accountTable.size() << ")\n"
-            << "  [6] Undo Last Resolution (Stack | Logs: "
-            << auditStack.size() << ")\n"
-            << "  [7] Inspect Data Structures (Queue / Heap / Stack / BST / Table)\n"
-            << "  [0] Exit\n"
-            << "============================================================\n"
-            << "Select an option: ";
+        cout << CYAN << "\n==================== FINGUARD MAIN MENU ====================\n" << RESET;
+
+        cout << WHITE << "  [1] Ingest CSV into Queue" << (isIngested ? " [LOADED]" : " [PENDING]") << '\n'
+            << "  [2] Process Next / All Transactions (Queue: " << transactionQueue.size() << ")\n"
+            << "  [3] Resolve Highest-Risk Alert (Pop Max-Heap | Alerts: " << alertHeap.size() << ")\n"
+            << "  [4] Search Amount Range (BST | Archived: " << transactionBST.size() << ")\n"
+            << "  [5] Lookup User Profile (Hash Table | Accounts: " << accountTable.size() << ")\n"
+            << "  [6] Undo Last Resolution (Stack | Logs: " << auditStack.size() << ")\n"
+            << "  [7] Inspect Data Structures (Queue / Heap / Stack / BST / Table)\n" << RESET;
+
+        cout << RED << "  [0] Exit\n" << RESET;
+        cout << CYAN << "============================================================\n" << RESET;
+        cout << BLUE << "Select an option: " << RESET;
 
         if (!(cin >> choice))
         {
             cin.clear();
             cin.ignore(numeric_limits<streamsize>::max(), '\n');
-            cout << "Invalid input. Please enter a number from 0 to 7.\n";
+            cout << RED << "Invalid input. Please enter a number from 0 to 7.\n" << RESET;
             continue;
         }
 
@@ -470,8 +448,22 @@ int main()
             break;
 
         case 2:
-            handleProcessTransactions(transactionQueue, accountTable, auditStack,
-                transactionBST, alertHeap);
+            // CLEAR PREVIOUS CONSOLE OUTPUT
+            system("cls");
+
+            cout << CYAN;
+            cout << "============================================================" << endl;
+            cout << "          FINGUARD - TRANSACTION PROCESSING                 " << endl;
+            cout << "============================================================" << endl;
+            cout << RESET;
+
+            handleProcessTransactions(
+                transactionQueue,
+                accountTable,
+                auditStack,
+                transactionBST,
+                alertHeap
+            );
             break;
 
         case 3:
@@ -491,16 +483,15 @@ int main()
             break;
 
         case 7:
-            inspectDataStructures(transactionQueue, alertHeap, auditStack,
-                transactionBST, accountTable);
+            inspectDataStructures(transactionQueue, alertHeap, auditStack, transactionBST, accountTable);
             break;
 
         case 0:
-            cout << "\nExiting FinGuard. Goodbye!\n";
+            cout << GREEN << "\nExiting FinGuard. Goodbye!\n" << RESET;
             break;
 
         default:
-            cout << "Invalid option. Please choose 0-7.\n";
+            cout << RED << "Invalid option. Please choose 0-7.\n" << RESET;
         }
     }
 

@@ -20,7 +20,8 @@ AccountProfile::AccountProfile()
 AccountProfile::AccountProfile(const string& id, double averageSpend, const string& city, int transactionCount,
     int lastActive)
     : accountID(id), avgSpend(averageSpend), homeCity(city),
-      txnCount(transactionCount), lastActiveTimestamp(lastActive)
+    txnCount(transactionCount), lastActiveTimestamp(lastActive),
+    recentTimestampCount(0)
 {
     for (int i = 0; i < MAX_RECENT_TIMESTAMPS; i++)
     {
